@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: envoy
+    metrics_path: /stats/prometheus
+    static_configs: [{ targets: ["envoy:9901"] }]
+  - job_name: token-ledger
+    static_configs: [{ targets: ["quota:8000"] }]
+  - job_name: mock-providers
+    static_configs: [{ targets: ["mock-provider-a:8080", "mock-provider-b:8080"] }]

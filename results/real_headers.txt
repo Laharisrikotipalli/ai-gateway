@@ -1,0 +1,25 @@
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 05:25:59 GMT
+content-type: application/json
+content-length: 642
+cache-control: private, max-age=0, no-store, no-cache, must-revalidate
+server: envoy
+vary: Origin
+x-groq-region: bom
+x-ratelimit-limit-requests: 100
+x-ratelimit-limit-tokens: 8000
+x-ratelimit-remaining-requests: 99
+x-ratelimit-remaining-tokens: 7920
+x-ratelimit-reset-requests: 14m24s
+x-ratelimit-reset-tokens: 600ms
+x-request-id: req_01m9yn11fwe6br4y148yz8dbnf
+via: 1.1 google
+cf-cache-status: DYNAMIC
+set-cookie: <redacted>
+strict-transport-security: max-age=15552000
+cf-ray: a6ab4542bb4aa913-MAA
+alt-svc: h3=":443"; ma=86400
+x-envoy-attempt-count: 1
+x-envoy-upstream-service-time: 888
+x-served-by: real-provider
+

@@ -1,0 +1,176 @@
+# =============================================================================
+# Envoy AI Gateway (control-plane) expression of the SAME design, for the
+# Kubernetes/kind path or `aigw run aigw/aigw_reference.yaml` in standalone mode.
+#
+# STATUS: reference — not exercised by `make bench`. The benchmarked data plane is
+# envoy/envoy_token_quotas.yaml (plain Envoy v1.31.2 + Lua token meter). Pin the
+# aigw version you install (`make aigw-version`) and validate this file against
+# that version's CRDs before using it; field names have moved between releases.
+#
+# Mapping to the benchmarked config:
+#   AIGatewayRoute.backendRefs[].priority  <->  aggregate cluster llm_pool order
+#   llmRequestCosts (InputToken/OutputToken/TotalToken)  <->  Lua usage parsing
+#   BackendTrafficPolicy rateLimit cost.response.from: Metadata  <->  token ledger
+#   BackendSecurityPolicy APIKey  <->  upstream header_mutation key injection
+# Token-cost global rate limiting needs Envoy Gateway's rate-limit service (Redis),
+# which the kind install provides; that dependency is why the Compose path uses
+# the self-contained ledger instead.
+# =============================================================================
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: aigw-run
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: aigw-run
+  namespace: default
+spec:
+  gatewayClassName: aigw-run
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 10000
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIGatewayRoute
+metadata:
+  name: chat
+  namespace: default
+spec:
+  parentRefs:
+    - name: aigw-run
+      kind: Gateway
+      group: gateway.networking.k8s.io
+  rules:
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: gateway-chat
+      backendRefs:
+        - name: provider-a
+          priority: 0
+        - name: provider-b
+          priority: 1
+        - name: local-ollama
+          priority: 2
+  llmRequestCosts:
+    - metadataKey: llm_input_token
+      type: InputToken
+    - metadataKey: llm_output_token
+      type: OutputToken
+    - metadataKey: llm_total_token
+      type: TotalToken
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata: { name: provider-a, namespace: default }
+spec:
+  schema: { name: OpenAI }
+  backendRef: { name: provider-a, kind: Backend, group: gateway.envoyproxy.io }
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata: { name: provider-b, namespace: default }
+spec:
+  schema: { name: OpenAI }
+  backendRef: { name: provider-b, kind: Backend, group: gateway.envoyproxy.io }
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata: { name: local-ollama, namespace: default }
+spec:
+  schema: { name: OpenAI }
+  backendRef: { name: local-ollama, kind: Backend, group: gateway.envoyproxy.io }
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata: { name: provider-a, namespace: default }
+spec:
+  endpoints: [ { fqdn: { hostname: mock-provider-a, port: 8080 } } ]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata: { name: provider-b, namespace: default }
+spec:
+  endpoints: [ { fqdn: { hostname: mock-provider-b, port: 8080 } } ]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata: { name: local-ollama, namespace: default }
+spec:
+  endpoints: [ { fqdn: { hostname: ollama, port: 11434 } } ]
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: BackendSecurityPolicy
+metadata: { name: provider-a-key, namespace: default }
+spec:
+  targetRefs: [ { group: aigateway.envoyproxy.io, kind: AIServiceBackend, name: provider-a } ]
+  type: APIKey
+  apiKey: { secretRef: { name: provider-a-key } }
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: BackendSecurityPolicy
+metadata: { name: provider-b-key, namespace: default }
+spec:
+  targetRefs: [ { group: aigateway.envoyproxy.io, kind: AIServiceBackend, name: provider-b } ]
+  type: APIKey
+  apiKey: { secretRef: { name: provider-b-key } }
+---
+# Secrets are created from .env at deploy time, e.g.
+#   kubectl create secret generic provider-a-key --from-literal=apiKey="$PROVIDER_A_API_KEY"
+# (standalone aigw substitutes ${PROVIDER_A_API_KEY} from the environment).
+apiVersion: v1
+kind: Secret
+metadata: { name: provider-a-key, namespace: default }
+type: Opaque
+stringData: { apiKey: "${PROVIDER_A_API_KEY}" }
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: provider-b-key, namespace: default }
+type: Opaque
+stringData: { apiKey: "${PROVIDER_B_API_KEY}" }
+---
+# Retry/fallback: 429 + 5xx move to the next priority.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: chat-retry, namespace: default }
+spec:
+  targetRefs: [ { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chat } ]
+  retry:
+    numRetries: 2
+    perRetry: { timeout: 150s, backOff: { baseInterval: 20ms, maxInterval: 200ms } }
+    retryOn:
+      httpStatusCodes: [429, 500, 502, 503, 504]
+      triggers: [connect-failure, retriable-status-codes, reset]
+---
+# Token quotas: each response's total_token cost is charged against the tenant.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: tenant-token-quotas, namespace: default }
+spec:
+  targetRefs: [ { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chat } ]
+  rateLimit:
+    type: Global
+    global:
+      rules:
+        - clientSelectors: [ { headers: [ { name: x-tenant-id, type: Exact, value: heavy-tenant } ] } ]
+          limit: { requests: 200000, unit: Hour }
+          cost:
+            request: { from: Number, number: 0 }
+            response: { from: Metadata, metadata: { namespace: io.envoy.ai_gateway, key: llm_total_token } }
+        - clientSelectors: [ { headers: [ { name: x-tenant-id, type: Exact, value: normal-tenant } ] } ]
+          limit: { requests: 50000, unit: Hour }
+          cost:
+            request: { from: Number, number: 0 }
+            response: { from: Metadata, metadata: { namespace: io.envoy.ai_gateway, key: llm_total_token } }
+        - clientSelectors: [ { headers: [ { name: x-tenant-id, type: Exact, value: bursty-tenant } ] } ]
+          limit: { requests: 50000, unit: Hour }
+          cost:
+            request: { from: Number, number: 0 }
+            response: { from: Metadata, metadata: { namespace: io.envoy.ai_gateway, key: llm_total_token } }

@@ -1,0 +1,23 @@
+captured_at: 2026-12-16T05:17:19Z
+git_commit: n/a
+host: Linux 6.6.87.2-microsoft-standard-WSL2 x86_64
+cpus: 4
+memory: 7.8Gi
+cpu_model: 12th Gen Intel(R) Core(TM) i5-12500H
+docker: 29.1.3
+images:
+  - ai-gateway-envoy-1: ai-gateway-envoy:local
+  - ai-gateway-grafana-1: grafana/grafana:11.2.0
+  - ai-gateway-k6-1: grafana/k6:0.54.0
+  - ai-gateway-mock-provider-a-1: ai-gateway-py:local
+  - ai-gateway-mock-provider-b-1: ai-gateway-py:local
+  - ai-gateway-ollama-1: ollama/ollama:0.5.7
+  - ai-gateway-prometheus-1: prom/prometheus:v2.54.1
+  - ai-gateway-quota-1: ai-gateway-py:local
+ollama_model: qwen2.5:0.5b
+inputs_sha256:
+  f6c8f24bdfc1bf89a61863d06a00e5a6fca39d2f778f5a475c892927e8b10460  prompts.json
+  938e29030876837e173bcf910c34c3bd8122b0e31b259d34c174cc7db81ca24e  tenants.json
+  18ff6e5a590f45ab2d08ace1dd1e0b63f08355bebe994b36761089e91c214af4  fault_schedules.json
+run_minutes: 10
+runs_per_config: 3

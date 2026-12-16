@@ -1,0 +1,22 @@
+{
+  "_comment": "Tenant contract. token_quota_per_hour is enforced by the token-quota arm; request_limit_per_min by the request-count arm (envoy/envoy_request_limits.yaml). load_profile drives load_test.js.",
+  "request_limit_per_min": 50,
+  "tenants": {
+    "heavy-tenant": {
+      "token_quota_per_hour": 200000,
+      "load_profile": {"executor": "constant", "rate_per_min": 120, "prompt_class": "heavy", "max_tokens": 256, "pre_vus": 20, "max_vus": 40}
+    },
+    "normal-tenant": {
+      "token_quota_per_hour": 50000,
+      "load_profile": {"executor": "constant", "rate_per_min": 6, "prompt_class": "normal", "max_tokens": 150, "pre_vus": 4, "max_vus": 10}
+    },
+    "bursty-tenant": {
+      "token_quota_per_hour": 50000,
+      "load_profile": {"executor": "bursty", "base_per_min": 2, "burst_per_min": 60, "burst_seconds": 30, "burst_at_fraction": [0.1, 0.4, 0.7], "prompt_class": "bursty", "max_tokens": 200, "pre_vus": 10, "max_vus": 40}
+    },
+    "ops-tenant": {
+      "token_quota_per_hour": 10000,
+      "load_profile": null
+    }
+  }
+}

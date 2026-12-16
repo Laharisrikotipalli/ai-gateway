@@ -1,0 +1,9 @@
+.env
+*.env.local
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+results/raw/*.json
+!results/raw/.gitkeep
+ollama/import/

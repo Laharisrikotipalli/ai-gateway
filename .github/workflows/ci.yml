@@ -1,0 +1,27 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-dev.txt
+      - run: sudo apt-get install -y lua5.1
+      - name: secret scan (fails on key patterns / high-entropy strings)
+        run: python scripts/scan_secrets.py
+      - name: unit + contract tests
+        run: python -m pytest -m "not live"
+      - name: compose file validates
+        run: cp .env.example .env && docker compose config -q
+      - name: envoy configs validate
+        run: |
+          cp .env.example .env
+          for c in envoy_token_quotas.yaml envoy_request_limits.yaml; do
+            docker run --rm -v "$PWD/envoy:/etc/envoy/src:ro" --env-file .env -e ENVOY_CONFIG=$c \
+              --entrypoint sh envoyproxy/envoy:v1.31.2 -c '
+                set -a; REAL_PROVIDER_HOST=${REAL_PROVIDER_HOST:-api.groq.com}; REAL_PROVIDER_PATH=${REAL_PROVIDER_PATH:-/v1/chat/completions}
+                sed -e "s|\${PROVIDER_A_API_KEY}|x|g;s|\${PROVIDER_B_API_KEY}|x|g;s|\${REAL_PROVIDER_API_KEY}|x|g;s|\${REAL_PROVIDER_HOST}|$REAL_PROVIDER_HOST|g;s|\${REAL_PROVIDER_PATH}|$REAL_PROVIDER_PATH|g" /etc/envoy/src/$ENVOY_CONFIG > /tmp/e.yaml
+                envoy --mode validate -c /tmp/e.yaml'
+          done

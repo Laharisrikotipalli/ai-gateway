@@ -1,0 +1,16 @@
+{
+  "_comment": "Fault timeline applied to mock-provider-a. '10' is the compressed schedule from the core requirements; '60' is the 1-hour contract (throttle 10 min, outage 5 min, plus a 2-min stall to exercise idle-before-first-token fallback). Other durations scale '10' proportionally.",
+  "10": [
+    {"start_s": 0,   "end_s": 120, "mode": "normal",   "phase": "baseline"},
+    {"start_s": 120, "end_s": 300, "mode": "throttle", "phase": "throttle"},
+    {"start_s": 300, "end_s": 480, "mode": "outage",   "phase": "outage"},
+    {"start_s": 480, "end_s": 600, "mode": "normal",   "phase": "recovery"}
+  ],
+  "60": [
+    {"start_s": 0,    "end_s": 900,  "mode": "normal",   "phase": "baseline"},
+    {"start_s": 900,  "end_s": 1500, "mode": "throttle", "phase": "throttle"},
+    {"start_s": 1500, "end_s": 1800, "mode": "outage",   "phase": "outage"},
+    {"start_s": 1800, "end_s": 1920, "mode": "stall",    "phase": "stall"},
+    {"start_s": 1920, "end_s": 3600, "mode": "normal",   "phase": "recovery"}
+  ]
+}

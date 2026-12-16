@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: ai-gateway
+    folder: AI Gateway
+    type: file
+    options: { path: /etc/grafana/provisioning/dashboards }

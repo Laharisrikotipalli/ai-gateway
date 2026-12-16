@@ -1,0 +1,7 @@
+config,run,duration_s,provider_billed_tokens,gateway_provider_tokens,duplicate_spend_tokens,duplicate_spend_pct,local_active_max,local_pending_max,local_overflow_total,local_requests_total
+request,1,630,1076839,1076839,0,0.00,4,8,25,65
+request,2,913,1059919,1059919,0,0.00,4,8,21,62
+request,3,625,1058823,1056535,2288,0.22,4,8,24,69
+token,1,617,277008,277008,0,0.00,0,0,0,0
+token,2,610,236304,236304,0,0.00,0,0,0,0
+token,3,609,277009,277009,0,0.00,0,0,0,0

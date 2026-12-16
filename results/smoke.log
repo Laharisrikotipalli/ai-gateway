@@ -1,0 +1,17 @@
+# smoke 2026-12-16T05:09:29Z
+PASS  mock-provider-apis: direct call without key rejected (401)
+PASS  mock-provider-apis: OpenAI schema + usage object
+PASS  mock-provider-apis: throttle -> 429 + Retry-After
+PASS  mock-provider-apis: outage -> 503
+PASS  local-ollama-backstop: /v1/chat/completions generates text
+PASS  envoy-routing-setup: :10000 -> provider-a with edge-injected key (status=200)
+PASS  tenant-token-quotas: request without X-Tenant-Id rejected (401)
+PASS  provider-fallback-logic: A=429 -> served by provider-b (attempts=2)
+PASS  provider-fallback-logic: A=503 -> served by provider-b (attempts=2)
+PASS  provider-fallback-logic: A,B down -> served by local-ollama (attempts=3)
+PASS  tenant-token-quotas: normal-tenant 429 after 13 requests, metered=48240 <= 50000
+PASS  tenant-token-quotas: 429 originated at the gateway (x-gateway-reject: token-quota)
+PASS  metrics-prometheus: envoy_cluster_upstream_rq_total ingested (6 series)
+PASS  metrics-prometheus: gateway_tokens_total ingested (6 series)
+PASS  metrics-prometheus: mock_requests_total ingested (7 series)
+# 15 passed, 0 failed

@@ -1,0 +1,161 @@
+# One-command stack: `make up` (or `docker compose up -d --build`).
+# Every service has a healthcheck; scripts/wait_healthy.sh fails if any is not
+# healthy within 300 s.
+name: ai-gateway
+
+x-python-service: &python-service
+  build: { context: ., dockerfile: Dockerfile }
+  image: ai-gateway-py:local
+  restart: unless-stopped
+
+services:
+  mock-provider-a:
+    <<: *python-service
+    command: ["uvicorn", "mock_provider.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    environment:
+      PROVIDER_NAME: provider-a
+      EXPECTED_API_KEY: ${PROVIDER_A_API_KEY:?set PROVIDER_A_API_KEY in .env}
+      TTFT_MS: ${MOCK_TTFT_MS:-120}
+      TOKEN_LATENCY_MS: ${MOCK_TOKEN_LATENCY_MS:-0.5}
+      RETRY_AFTER_S: "30"
+      STALL_SECONDS: "120"
+      SEED: "1"
+    ports: ["8081:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mock-provider-b:
+    <<: *python-service
+    command: ["uvicorn", "mock_provider.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    environment:
+      PROVIDER_NAME: provider-b
+      EXPECTED_API_KEY: ${PROVIDER_B_API_KEY:?set PROVIDER_B_API_KEY in .env}
+      TTFT_MS: ${MOCK_TTFT_MS:-120}
+      TOKEN_LATENCY_MS: ${MOCK_TOKEN_LATENCY_MS:-0.5}
+      # Free-tier-like secondary: it throttles itself above this many req/min,
+      # which is what pushes overflow onto the local backstop during the outage.
+      RPM_LIMIT: ${MOCK_B_RPM_LIMIT:-40}
+      SEED: "2"
+    ports: ["8082:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  quota:
+    <<: *python-service
+    command: ["uvicorn", "quota_service.app:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    environment:
+      TENANTS_FILE: /app/inputs/tenants.json
+      QUOTA_WINDOW_S: ${QUOTA_WINDOW_S:-3600}
+      QUOTA_MODE: token
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.5.7
+    entrypoint: ["/bin/sh", "/init/entrypoint.sh"]
+    dns: [8.8.8.8, 1.1.1.1]
+    environment:
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
+      OLLAMA_NUM_PARALLEL: "2"
+      OLLAMA_MAX_QUEUE: "64"
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_HOST: 0.0.0.0:11434
+    volumes:
+      - ollama-models:/root/.ollama
+      - ./ollama/entrypoint.sh:/init/entrypoint.sh:ro
+      - ./ollama/import:/import:ro
+    ports: ["11434:11434"]
+    healthcheck:
+      # Healthy only once the model is pulled, aliased and warmed.
+      test: ["CMD-SHELL", "test -f /tmp/ollama-ready && ollama list | grep -q gateway-chat"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 240s
+
+  envoy:
+    build: { context: ./envoy }
+    image: ai-gateway-envoy:local
+    restart: unless-stopped
+    environment:
+      ENVOY_CONFIG: ${ENVOY_CONFIG:-envoy_token_quotas.yaml}
+      PROVIDER_A_API_KEY: ${PROVIDER_A_API_KEY:?set PROVIDER_A_API_KEY in .env}
+      PROVIDER_B_API_KEY: ${PROVIDER_B_API_KEY:?set PROVIDER_B_API_KEY in .env}
+      REAL_PROVIDER_API_KEY: ${REAL_PROVIDER_API_KEY:-}
+      REAL_PROVIDER_HOST: ${REAL_PROVIDER_HOST:-api.groq.com}
+      REAL_PROVIDER_PATH: ${REAL_PROVIDER_PATH:-/openai/v1/chat/completions}
+    volumes:
+      - ./envoy:/etc/envoy/src:ro
+    ports: ["10000:10000", "9901:9901"]
+    depends_on:
+      quota: { condition: service_healthy }
+      mock-provider-a: { condition: service_healthy }
+      mock-provider-b: { condition: service_healthy }
+      ollama: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9901/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d", "--web.enable-lifecycle"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["9090:9090"]
+    depends_on: [envoy]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/healthy"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health | grep -q ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  # Load generator. Idles until the harness runs `docker compose exec k6 k6 run load_test.js`.
+  k6:
+    image: grafana/k6:0.54.0
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    user: "${HOST_UID:-0}:${HOST_GID:-0}"
+    working_dir: /work
+    environment:
+      GATEWAY_URL: http://envoy:10000
+      MOCK_A_ADMIN: http://mock-provider-a:8080
+    volumes:
+      - ./:/work
+    depends_on: [envoy]
+    healthcheck:
+      test: ["CMD", "k6", "version"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ollama-models:
+  prometheus-data:
