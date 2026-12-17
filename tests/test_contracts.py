@@ -39,8 +39,7 @@ def test_gateway_port_route_and_pool_priority():
     routes = hcm["route_config"]["virtual_hosts"][0]["routes"]
     chat = next(r for r in routes if r["name"] == "chat_completions")
     assert chat["match"]["path"] == "/v1/chat/completions" and chat["route"]["cluster"] == "llm_pool"
-    pool = clusters(cfg)["llm_pool"]["cluster_type"]["typed_config"]["clusters"]
-    assert pool == ["provider_a", "provider_b", "local_ollama"]
+    assert [e["priority"] for e in clusters(cfg)["llm_pool"]["load_assignment"]["endpoints"]] == [0, 1, 2]
     rp = chat["route"]["retry_policy"]
     assert "5xx" in rp["retry_on"] and "retriable-status-codes" in rp["retry_on"] and 429 in rp["retriable_status_codes"]
     assert rp["num_retries"] >= 2 and "previous_priorities" in rp["retry_priority"]["name"]
